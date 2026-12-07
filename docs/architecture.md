@@ -91,7 +91,7 @@ sequenceDiagram
     A->>A: Verify hash, issue signed JWT
     A-->>G: 200 token, expiresAt, user
     G-->>F: Login response
-    F->>F: Save sessionStorage; navigate to dashboard
+    F->>F: Save sessionStorage and navigate to dashboard
     F->>G: GET /api/auth/me and GET /api/surveys with JWT
 ```
 
