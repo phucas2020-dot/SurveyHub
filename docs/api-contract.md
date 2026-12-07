@@ -1,5 +1,5 @@
-# API contract v1.0
-Base URL http://localhost:7000. JSON camelCase. Protected calls: Authorization: Bearer <token>. Errors: {"code":"VALIDATION_ERROR","message":"Readable explanation"}. 400 invalid data, 401 unauthenticated, 403 forbidden, 404 missing/unpublished public resource, 409 state conflict or duplicate email, 503 unavailable dependency. Closed public link returns 409 SURVEY_CLOSED; UI shows closed message. No stack traces. All non-internal endpoints use Gateway.
+# API contract v1.1 — implemented baseline
+Base URLs: local `http://localhost:7000`; hosted `https://surveyhub-gateway.onrender.com`. Baseline commit `2623009`. JSON camelCase. Protected calls: Authorization: Bearer <token>. Errors: {"code":"VALIDATION_ERROR","message":"Readable explanation"}. 400 invalid data, 401 unauthenticated, 403 forbidden, 404 missing/unpublished public resource, 409 state conflict or duplicate email, 503 unavailable dependency. Closed public link returns 409 SURVEY_CLOSED; UI shows closed message. 500 unexpected server error; gateway/hosting failures may return non-JSON errors (e.g. 502). No stack traces in application error responses. Clients should use the gateway for application APIs; direct service URLs exist for operations.
 
 ## Authentication (person 2)
 | Method / path | Request | Success |
@@ -41,4 +41,23 @@ GET /api/responses/surveys/{id}/results requires JWT owner verified via internal
 ```json
 {"surveyId":"survey-uuid","totalResponses":3,"questions":[{"questionId":"question-uuid","text":"Choose one","type":"choice","answeredCount":2,"options":[{"optionId":"option-uuid","text":"VS Code","count":1,"percentage":50},{"optionId":"other-uuid","text":"Visual Studio","count":1,"percentage":50}],"textAnswers":[]}]}
 ```
-For text questions options=[] and textAnswers is string[]. Choice denominator = answeredCount, include zero vote options, 0% if none. Only owner sees results. P1 endpoints (CSV, expiry, QR) not implemented until P0 passes.
+For text questions options=[] and textAnswers is string[]. Choice denominator = answeredCount, include zero vote options, 0% if none. Only owner sees results. CSV export is implemented (P1); expiry and QR are not implemented.
+
+
+## CSV export (P1)
+
+`GET /api/responses/surveys/{id}/export` — JWT owner only. Returns 200 with `text/csv; charset=utf-8` and attachment name `survey-{id}.csv`. UTF-8 BOM, header `responseId,submittedAt,questionId,question,answer`, one row per response per question. Unanswered optional values are blank. Cells are quoted, embedded quotes escaped and formula-like values prefixed with an apostrophe. Same authorization and dependency errors as results.
+
+## Operational endpoints
+
+`GET /health` on each service returns 200 with `service`, `status` and `scope`. The gateway reports `scope: starter` in this commit; the business services report `scope: liveness`. This is process liveness, not a Firestore or downstream integration test. Internal endpoints are accessible only directly to SurveyService with the correct key, not via a gateway route.
+
+## Error contract notes
+
+- Invalid registration fields: 400 `VALIDATION_ERROR`; duplicate normalized email: 409 `DUPLICATE_EMAIL`; login failure: 401 `INVALID_CREDENTIALS`.
+- Invalid or missing bearer/internal credentials: 401 `UNAUTHORIZED`; non-owner: 403 `FORBIDDEN`; unknown resources: 404 `NOT_FOUND`; survey lifecycle conflict: 409 `STATE_CONFLICT`; closed public route: 409 `SURVEY_CLOSED`.
+- Dependency failures: 503 `DEPENDENCY_UNAVAILABLE` (service error mapping); unexpected errors: 500 `INTERNAL_ERROR`. The gateway and platform can produce their own errors.
+- Validation is server authoritative. Email max 254 characters; choice uniqueness is case-insensitive after trimming; text answers must be nonblank when provided, at most 1,000 characters before trimming. A missing optional answer is omitted, not an empty string. Existing question/option IDs must belong to the draft; new IDs are generated when omitted.
+- Results and export enforce owner identity; the implementation does not require a published/closed state for owner results requests, although the UI presents results according to survey status.
+
+Source anchors: three service `Controllers/`, `DTOs/`, `Program.cs`, validation and exception classes, `frontend/src/services/api.ts` and `backend/ApiGateway/ocelot.json`.

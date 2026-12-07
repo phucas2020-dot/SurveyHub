@@ -2,7 +2,7 @@
 
 The UI calls only the Ocelot gateway. Start the existing backend with the ADC override and run `npm ci`, `npm run build`, then `npm run dev -- --strictPort` from `frontend`. Use `http://localhost:5173` (matches gateway CORS). The API base defaults to `http://localhost:7000`; set `VITE_API_BASE_URL` in a local environment file for other environments. Production static hosting must rewrite application routes, including `/s/*`, to `/index.html` and allow the actual frontend origin at the gateway. Never place backend secrets in VITE variables.
 
-## Manual end-to-end tests (not yet executed)
+## Manual end-to-end test checklist (full run not evidenced)
 
 | ID | Steps | Expected |
 |---|---|---|
@@ -19,4 +19,9 @@ The UI calls only the Ocelot gateway. Start the existing backend with the ADC ov
 | UI11 | Stop backend and refresh or submit | Readable error; no false success; recovery possible |
 | UI12 | Repeat builder and public submission at mobile width (e.g. 390px) | Controls usable; no horizontal overflow |
 
-Record actual results and screenshots after running. CSV is included; QR and expiry are optional P1 features not implemented in this patch. This UI stores JWT in sessionStorage for a tab and uses server-side authorization for protected resources. A production hardening review is still needed.
+Record actual results and screenshots after running. CSV is included; QR and expiry are optional P1 features not implemented in this baseline. This UI stores JWT in sessionStorage for a tab and uses server-side authorization for protected resources. A production hardening review is still needed.
+
+
+## Evidence status
+
+See [verification status](verification-status.md) for the observed results and outstanding tests. These procedures do not themselves establish a pass. Do not run write tests against a live dataset without permission.
