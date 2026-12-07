@@ -422,5 +422,19 @@ FodyWeavers.xsd
 *.msm
 *.msp
 
+# SurveyHub - Frontend
+dist/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Firebase credentials
+secrets/
+*firebase-adminsdk*.json
+*service-account*.json
+
+
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
