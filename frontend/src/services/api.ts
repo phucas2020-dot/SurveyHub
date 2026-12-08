@@ -4,15 +4,80 @@ const base = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:7000').repl
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
+// Render Free can take about a minute to wake each service. A readiness check
+// uses GET only, so retrying it cannot create duplicate surveys or responses.
+type Area = 'auth' | 'survey' | 'response';
+const REQUEST_TIMEOUT = 120_000;
+const READY_TIMEOUT = 180_000;
+const readyUntil = new Map<Area, number>();
+const pending = new Map<Area, Promise<void>>();
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+const transient = (status: number) => [408, 429, 499, 502, 503, 504].includes(status);
+
+async function waitForReady(area: Area): Promise<void> {
+  const deadline = Date.now() + READY_TIMEOUT;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`${base}/ready/${area}`, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(Math.min(90_000, Math.max(1, deadline - Date.now())))
+      });
+      if ([401, 403, 404, 405].includes(response.status)) {
+        throw new ApiError(response.status, 'READINESS_CONFIG', 'Service readiness check is not configured correctly. Your request was not sent.');
+      }
+      if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
+        const data = await response.json();
+        if (data.status === 'ready') return;
+      }
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      // Network errors and slow cold starts are retried only here.
+    }
+    if (Date.now() < deadline) await pause(Math.min(2500, deadline - Date.now()));
+  }
+  throw new ApiError(503, 'NOT_READY', 'SurveyHub is still starting or temporarily unavailable. Your request was not sent. Please try again.');
+}
+
+function prepare(area: Area): Promise<void> {
+  if ((readyUntil.get(area) || 0) > Date.now()) return Promise.resolve();
+  const existing = pending.get(area);
+  if (existing) return existing;
+  const task = waitForReady(area).then(() => {
+    readyUntil.set(area, Date.now() + 60_000);
+  }).finally(() => pending.delete(area));
+  pending.set(area, task);
+  return task;
+}
+
+function areaFor(path: string): Area {
+  if (path.startsWith('/api/auth')) return 'auth';
+  if (path.startsWith('/api/responses')) return 'response';
+  return 'survey';
+}
+
+function connectionError(method: string, status = 0, path = ''): ApiError {
+  const readOnly = method === 'GET' || path === '/api/auth/login';
+  return new ApiError(status, 'CONNECTION_ERROR', readOnly
+    ? 'SurveyHub is temporarily unavailable. Please try again.'
+    : 'The connection was interrupted. The request may have been processed. Check the result before submitting again.');
+}
+
 async function request(path: string, method = 'GET', data?: unknown, token?: string): Promise<Response> {
+  const area = areaFor(path);
+  await prepare(area);
   const headers: Record<string, string> = {};
   if (data !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
   let response: Response;
   try {
-    response = await fetch(base + path, { method, headers, body: data === undefined ? undefined : JSON.stringify(data), signal: AbortSignal.timeout(20000) });
+    response = await fetch(base + path, { method, headers, body: data === undefined ? undefined : JSON.stringify(data), signal: AbortSignal.timeout(REQUEST_TIMEOUT) });
   } catch {
-    throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach SurveyHub. Check your connection and try again.');
+    readyUntil.delete(area);
+    throw connectionError(method, 0, path);
+  }
+  if (transient(response.status)) {
+    readyUntil.delete(area);
+    throw connectionError(method, response.status, path);
   }
   if (!response.ok) {
     let error: { code?: string; message?: string; title?: string } = {};
@@ -20,15 +85,23 @@ async function request(path: string, method = 'GET', data?: unknown, token?: str
     if (response.status === 401 && token) window.dispatchEvent(new Event('surveyhub:unauthorized'));
     throw new ApiError(response.status, error.code || 'HTTP_ERROR', error.message || error.title || `Request failed (HTTP ${response.status}).`);
   }
+  // Render may respond with an HTML startup page instead of the API payload.
+  const expected = path.endsWith('/export') ? 'text/csv' : 'application/json';
+  if (response.status !== 204 && !response.headers.get('content-type')?.includes(expected)) {
+    readyUntil.delete(area);
+    throw connectionError(method, response.status, path);
+  }
   return response;
 }
 async function json<T>(path: string, method = 'GET', data?: unknown, token?: string): Promise<T> {
   const response = await request(path, method, data, token);
-  return response.json() as Promise<T>;
+  try { return await response.json() as T; }
+  catch { readyUntil.delete(areaFor(path)); throw connectionError(method, response.status, path); }
 }
 const surveyPath = (id: string) => `/api/surveys/${encodeURIComponent(id)}`;
 const responsePath = (id: string) => `/api/responses/surveys/${encodeURIComponent(id)}`;
 export const api = {
+  prepare,
   register: (email: string, password: string) => json<User>('/api/auth/register', 'POST', { email, password }),
   login: (email: string, password: string) => json<Session>('/api/auth/login', 'POST', { email, password }),
   profile: (token: string) => json<User>('/api/auth/me', 'GET', undefined, token),
