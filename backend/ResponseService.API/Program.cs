@@ -67,7 +67,7 @@ if (!Uri.TryCreate(surveyUrl, UriKind.Absolute, out var surveyUri) ||
 builder.Services.AddHttpClient<SurveyClient>(client =>
 {
     client.BaseAddress = new Uri(surveyUrl.TrimEnd('/') + "/");
-    client.Timeout = TimeSpan.FromSeconds(15);
+    client.Timeout = TimeSpan.FromSeconds(75);
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 var app = builder.Build();
 app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
