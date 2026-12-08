@@ -5,6 +5,10 @@ import { Heading, Loading, Notice, PageError, StatusBadge, dateLabel, type Navig
 export default function Details({ id, token, navigate }: { id: string; token: string; navigate: Navigate }) {
   const [survey, setSurvey] = useState<Survey>(); const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [busy, setBusy] = useState(false); const [retry, setRetry] = useState(0);
   useEffect(() => { let active = true; setError(''); api.get(id, token).then(s => { if (active) setSurvey(s); }).catch(e => { if (active) setError(messageOf(e)); }); return () => { active = false; }; }, [id, token, retry]);
+  // Results are likely to be opened from a published or closed survey.
+  useEffect(() => {
+    if (survey && survey.status !== 'draft') api.warmUp('survey', 'response');
+  }, [survey?.id, survey?.status]);
   async function action(kind: 'publish' | 'close' | 'delete') {
     if (kind === 'delete' && !window.confirm('Delete this draft permanently?')) return;
     if (kind === 'close' && !window.confirm('Close this survey? It cannot be reopened, and no new responses will be accepted.')) return;

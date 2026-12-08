@@ -13,6 +13,8 @@ export default function Auth({ register, navigate, onLogin, expired }: { registe
   const [connecting, setConnecting] = useState(true);
   useEffect(() => {
     let active = true;
+    // Wake SurveyService while the creator signs in, not after login.
+    api.warmUp('auth', 'survey');
     api.prepare('auth').catch(() => { /* Submit can retry the readiness check. */ })
       .finally(() => { if (active) setConnecting(false); });
     return () => { active = false; };
