@@ -5,7 +5,7 @@ import { Brand, Loading, Notice, PageError } from '../components/shared';
 export default function PublicPage({ code }: { code: string }) {
   const [survey, setSurvey] = useState<PublicSurvey>(); const [values, setValues] = useState<Record<string,string>>({}); const [error, setError] = useState(''); const [state, setState] = useState<'loading' | 'ready' | 'closed' | 'missing' | 'error'>('loading'); const [result, setResult] = useState<SubmitResult>(); const [busy, setBusy] = useState(false); const [retry, setRetry] = useState(0);
   function publicError(e: unknown) { if (e instanceof ApiError && (e.code === 'SURVEY_CLOSED' || e.status === 409)) setState('closed'); else if (e instanceof ApiError && e.status === 404) setState('missing'); else { setError(messageOf(e)); setState('error'); } }
-  useEffect(() => { let active = true; setState('loading'); api.publicSurvey(code).then(s => { if (active) { setSurvey(s); setState('ready'); } }).catch(e => { if (active) publicError(e); }); return () => { active = false; }; }, [code, retry]);
+  useEffect(() => { let active = true; setState('loading'); api.warmUp('survey', 'response'); api.publicSurvey(code).then(s => { if (active) { setSurvey(s); setState('ready'); } }).catch(e => { if (active) publicError(e); }); return () => { active = false; }; }, [code, retry]);
   // Start the response service while the respondent reads the survey.
   useEffect(() => {
     if (state === 'ready') void api.prepare('response').catch(() => {});

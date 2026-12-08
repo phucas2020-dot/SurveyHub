@@ -9,6 +9,36 @@ export class ApiError extends Error {
 type Area = 'auth' | 'survey' | 'response';
 const REQUEST_TIMEOUT = 120_000;
 const READY_TIMEOUT = 180_000;
+// These are public liveness endpoints for the existing Render deployment.
+// Only enable direct warm-up for this exact Gateway; local/dev stays unchanged.
+const cloudGateway = 'https://surveyhub-gateway.onrender.com';
+const cloudHealth: Record<Area, string> = {
+  auth: 'https://surveyhub-auth.onrender.com/health',
+  survey: 'https://surveyhub-survey.onrender.com/health',
+  response: 'https://surveyhub-response.onrender.com/health',
+};
+const warming = new Set<Area>();
+const warmedUntil = new Map<Area, number>();
+
+function warmUp(...areas: Area[]): void {
+  if (base !== cloudGateway) return;
+  for (const area of areas) {
+    if (warming.has(area) || (warmedUntil.get(area) || 0) > Date.now()) continue;
+    warming.add(area);
+    // Fire-and-forget, no credentials, no CORS preflight, no repeated timer.
+    // An opaque response proves nothing about readiness; Gateway still checks it.
+    void fetch(cloudHealth[area], {
+      method: 'GET', mode: 'no-cors', credentials: 'omit', cache: 'no-store',
+      referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(90_000),
+    }).then(() => {
+      warmedUntil.set(area, Date.now() + 120_000);
+    }).catch(() => {
+      // A failed hint cannot block a business request or skip the readiness gate.
+      warmedUntil.set(area, Date.now() + 10_000);
+    }).finally(() => warming.delete(area));
+  }
+}
+
 const readyUntil = new Map<Area, number>();
 const pending = new Map<Area, Promise<void>>();
 const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -42,6 +72,8 @@ function prepare(area: Area): Promise<void> {
   if ((readyUntil.get(area) || 0) > Date.now()) return Promise.resolve();
   const existing = pending.get(area);
   if (existing) return existing;
+  if (area === 'response') warmUp('survey', 'response');
+  else warmUp(area);
   const task = waitForReady(area).then(() => {
     readyUntil.set(area, Date.now() + 60_000);
   }).finally(() => pending.delete(area));
@@ -102,6 +134,7 @@ const surveyPath = (id: string) => `/api/surveys/${encodeURIComponent(id)}`;
 const responsePath = (id: string) => `/api/responses/surveys/${encodeURIComponent(id)}`;
 export const api = {
   prepare,
+  warmUp,
   register: (email: string, password: string) => json<User>('/api/auth/register', 'POST', { email, password }),
   login: (email: string, password: string) => json<Session>('/api/auth/login', 'POST', { email, password }),
   profile: (token: string) => json<User>('/api/auth/me', 'GET', undefined, token),
