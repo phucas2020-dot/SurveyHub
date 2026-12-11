@@ -1,0 +1,6 @@
+bin/
+obj/
+.env*
+secrets/
+*service-account*.json
+*firebase-adminsdk*.json

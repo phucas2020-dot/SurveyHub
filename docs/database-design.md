@@ -1,14 +1,54 @@
-# Firestore schema v1.0
-All IDs UUID strings, dates UTC Firestore Timestamp (ISO 8601 on API). Use document ID as `id`. Project ID is configured, not hard-coded.
+# Firestore database design
 
-| Collection | Owner | Document fields |
+The implementation uses Cloud Firestore Native mode. The configured project is passed to `FirestoreDb.Create(projectId)`; no client-side Firebase SDK is used. The same physical database holds collections with logical ownership. IDs are UUID strings except lookup document IDs. Firestore timestamps represent UTC; API DTOs serialize dates as ISO 8601.
+
+## Collections and fields
+
+| Collection / document ID | Owner | Stored fields |
 |---|---|---|
-| users/{id} | Auth | email, passwordHash, createdAt |
-| emailKeys/{sha256(normalizedEmail)} | Auth | userId; atomic create with user in transaction |
-| surveys/{id} | Survey | ownerId, type (poll/survey), title, description, status (draft/published/closed), shareCode (nullable), questions[], createdAt, updatedAt |
-| shareCodes/{code} | Survey | surveyId; reserve random code atomically with publish |
-| responses/{id} | Response | surveyId, submittedAt, answers[] |
+| `users/{uuid}` | Auth | `email`, `passwordHash`, `createdAt` |
+| `emailKeys/{sha256(normalizedEmail)}` | Auth | `userId` |
+| `surveys/{uuid}` | Survey | `ownerId`, `type`, `title`, `description`, `status`, `shareCode`, `questions`, `createdAt`, `updatedAt` |
+| `shareCodes/{32 lowercase hex chars}` | Survey | `surveyId` |
+| `responses/{uuid}` | Response | `surveyId`, `submittedAt`, `answers` |
 
-Question: id, text, type (choice/text), required boolean, options[]; option: id, text. Text question options []. Answer: questionId, optionId or answerText, never both. Optional unanswered question omitted. Store response and all answers in one document. Query surveys by ownerId; responses by surveyId. Sort in application for MVP or create Firestore indexes as needed. Keep all metadata server-side. Never expose passwordHash. Do not modify published question schema. Use transactions for state transitions and uniqueness; cross-service close/submit race remains as documented in spec. Production rules deny direct client access; server uses IAM, not Firestore client rules.
+`id` is represented by Firestore document ID and mapped into DTOs, rather than duplicated as a normal field. Draft `shareCode` is nullable. Questions contain `id`, `text`, `type`, `required`, `options`; options contain `id`, `text`. Text questions have empty options. Answers store `questionId` and exactly one of `optionId` or `answerText`; unanswered optional items are omitted.
 
-Local authentication: use Application Default Credentials (ADC) through authorized personal Google Cloud identity or approved service identity; never commit credential files. Docker/Render require secure credential injection configured by DevOps; environment example alone does not connect Firestore. Use separate test data and no real respondent personal data.
+## Logical relationship diagram
+
+```mermaid
+flowchart LR
+    E[emailKeys: SHA-256 email] -->|userId| U[users: UUID]
+    S[surveys: UUID] -->|ownerId| U
+    K[shareCodes: random hex] -->|surveyId| S
+    R[responses: UUID] -->|surveyId| S
+    S -->|embedded array| Q[Questions and options]
+    R -->|embedded array| A[Answers]
+    A -.->|questionId / optionId| Q
+```
+
+These are application-level references, not enforced relational foreign keys. There are no SQL tables, joins or EF Core migrations.
+
+## Integrity and access patterns
+
+| Operation | Implementation |
+|---|---|
+| Register | Transaction checks email lookup, creates account and lookup together; concurrent duplicates rejected |
+| Login | Normalize email, hash for lookup, retrieve user document, verify password hash |
+| List owned surveys | Equality query on `ownerId`; sort descending by `updatedAt` in application |
+| Edit/delete/close | Transaction reads ownership and current state before write/delete |
+| Publish | Transaction reserves 16 random bytes encoded as 32 lowercase hex characters and updates survey; collision produces conflict |
+| Open public link | Resolve `shareCodes` then survey; filter by status and project public DTO |
+| Submit | Read published survey through internal API twice, validate, create a single response document atomically |
+| Results/export | Equality query on `surveyId`; sort by `submittedAt`, then ID; aggregate or export in memory |
+
+Existing equality queries rely on Firestore indexing; no composite-index definition is shipped. If introducing combined filters or server-side sorts, review index requirements. Data is not duplicated across independent service databases. Published question IDs are immutable, preserving interpretation of historical responses.
+
+## Operational and privacy considerations
+
+- Use local ADC for development; hosted services use server credentials and IAM. Client security rules should deny direct browser access; deployed rules are not in this archive and must be checked separately.
+- `passwordHash` is never returned in public/account DTOs. No respondent name, email or IP field is stored in response documents, though free-text answers can contain personal information and hosting logs may have request metadata.
+- Smoke tests create synthetic accounts/surveys/responses; many records remain. Use a dedicated development database or an approved cleanup process, never bulk-delete real data.
+- There is no backup/restore procedure, TTL, retention automation or verified recovery plan in this source. Cross-service close/submit race and in-memory aggregation remain limitations.
+
+Source anchors: `UserRepository.cs`, `SurveyRepository.cs`, `ResponseRepository.cs`, the `Models/` directories, `ResponseCommands.cs`, `ResponseQueries.cs`.
