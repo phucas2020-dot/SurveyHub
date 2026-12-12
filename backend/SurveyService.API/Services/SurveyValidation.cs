@@ -48,8 +48,8 @@ public static class SurveyValidation
             var question = new QuestionDocument { Id = id, Text = Text(q.Text, 200, "Question"), Type = q.Type, Required = q.Required };
             if (q.Type == "choice")
             {
-                if (q.Options is null || q.Options.Count is < 2 or > 10)
-                    throw SurveyException.Invalid("A choice question requires 2–10 options.");
+                if (q.Options is null || q.Options.Count is < 2 or > 6)
+                    throw SurveyException.Invalid("A choice question requires 2–6 options.");
                 var usedIds = new HashSet<string>(StringComparer.Ordinal);
                 var usedTexts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var option in q.Options)
